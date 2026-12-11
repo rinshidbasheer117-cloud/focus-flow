@@ -95,7 +95,14 @@ async function pushKey(key: string, run: SyncRun): Promise<void> {
   }
   if (key === "feedback") {
     const f = feedbackStore.get();
-    check(await cloud.rpc("sync_feedback" as never, { p: { likes: f.likes, dislikes: f.dislikes, updated_at: new Date(f.updatedAt || Date.now()).toISOString() } } as never));
+    const at = new Date(f.updatedAt || Date.now()).toISOString();
+    const r = await cloud.rpc("sync_feedback" as never, { p: { likes: f.likes, dislikes: f.dislikes, updated_at: at } } as never);
+    if (r.error?.code === "PGRST202") {
+      // Older backend without the atomic function: fall back to replace.
+      check(await cloud.from("music_feedback").delete().eq("user_id", uid));
+      const rows = [...f.likes.map((t) => ({ user_id: uid, track_id: t, kind: "like", updated_at: at })), ...f.dislikes.map((t) => ({ user_id: uid, track_id: t, kind: "dislike", updated_at: at }))];
+      if (rows.length) check(await cloud.from("music_feedback").insert(rows));
+    } else check(r);
     return;
   }
   if (key === "active") {
